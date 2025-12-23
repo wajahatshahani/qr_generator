@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="en" class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QR Code Generator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="/_sdk/data_sdk.js"></script>
+  <script src="/_sdk/element_sdk.js"></script>
+  <style>
+    body {
+      box-sizing: border-box;
+    }
+  </style>
+  <style>@view-transition { navigation: auto; }</style>
+ </head>
+ <body class="h-full overflow-auto">
+  <div id="app" class="w-full h-full"></div>
+  <script>
+    const defaultConfig = {
+      background_color: "#f8fafc",
+      card_color: "#ffffff",
+      text_color: "#1e293b",
+      primary_button: "#8b5cf6",
+      accent_color: "#06b6d4",
+      app_title: "QR Code Generator",
+      app_subtitle: "Create custom QR codes instantly",
+      generate_button: "🎨 Generate QR Code",
+      download_button: "📥 Download PNG",
+      save_button: "💾 Save to Library",
+      font_family: "system-ui",
+      font_size: 16
+    };
+
+    let savedQRCodes = [];
+    let recordCount = 0;
+    let currentQR = {
+      type: 'url',
+      content: '',
+      size: 256,
+      color: '#000000',
+      background: '#ffffff'
+    };
+    let qrCodeInstance = null;
+    let activeTab = 'generate'; // 'generate' or 'decode'
+    let wifiData = {
+      ssid: '',
+      password: '',
+      security: 'WPA',
+      hidden: false
+    };
+    let decodedWifi = null;
+
+    const dataHandler = {
+      onDataChanged(data) {
+        recordCount = data.length;
+        savedQRCodes = data;
+        renderApp();
+      }
+    };
+
+    async function initializeApp() {
+      const initResult = await window.dataSdk.init(dataHandler);
+      if (!initResult.isOk) {
+        console.error("Failed to initialize SDK");
+      }
+    }
+
+    function generateQRCode() {
+      if (!currentQR.content.trim()) {
+        showNotification("Please enter content for the QR code", "error");
+        return;
+      }
+
+      const qrContainer = document.getElementById('qr-display');
+      qrContainer.innerHTML = '';
+
+      try {
+        qrCodeInstance = new QRCode(qrContainer, {
+          text: currentQR.content,
+          width: currentQR.size,
+          height: currentQR.size,
+          colorDark: currentQR.color,
+          colorLight: currentQR.background,
+          correctLevel: QRCode.CorrectLevel.H
+        });
+        
+        showNotification("QR Code generated successfully!", "success");
+      } catch (error) {
+        showNotification("Failed to generate QR code", "error");
+      }
+    }
+
+    function generateWifiQRCode() {
+      if (!wifiData.ssid.trim() || !wifiData.password.trim()) {
+        showNotification("Please enter WiFi name and password", "error");
+        return;
+      }
+
+      const wifiString = `WIFI:T:${wifiData.security};S:${wifiData.ssid};P:${wifiData.password};H:${wifiData.hidden};`;
+      
+      const qrContainer = document.getElementById('qr-display');
+      qrContainer.innerHTML = '';
+
+      try {
+        qrCodeInstance = new QRCode(qrContainer, {
+          text: wifiString,
+          width: currentQR.size,
+          height: currentQR.size,
+          colorDark: currentQR.color,
+          colorLight: currentQR.background,
+          correctLevel: QRCode.CorrectLevel.H
+        });
+        
+        showNotification("WiFi QR Code generated successfully!", "success");
+      } catch (error) {
+        showNotification("Failed to generate WiFi QR code", "error");
+      }
+    }
+
+    function decodeWifiString(wifiString) {
+      try {
+        const regex = /WIFI:T:([^;]*);S:([^;]*);P:([^;]*);H:([^;]*);?/;
+        const match = wifiString.match(regex);
+        
+        if (match) {
+          return {
+            security: match[1] || 'WPA',
+            ssid: match[2] || '',
+            password: match[3] || '',
+            hidden: match[4] === 'true'
+          };
+        }
+        return null;
+      } catch (error) {
+        return null;
+      }
+    }
+
+    function decodeWifiQR() {
+      const input = document.getElementById('wifi-decode-input').value.trim();
+      
+      if (!input) {
+        showNotification("Please enter a WiFi QR code string", "error");
+        return;
+      }
+
+      const decoded = decodeWifiString(input);
+      
+      if (decoded) {
+        decodedWifi = decoded;
+        showNotification("WiFi credentials decoded successfully!", "success");
+        renderApp();
+      } else {
+        showNotification("Invalid WiFi QR code format", "error");
+      }
+    }
+
+    function downloadQRCode() {
+      const canvas = document.querySelector('#qr-display canvas');
+      if (!canvas) {
+        showNotification("Please generate a QR code first", "error");
+        return;
+      }
+
+      const link = document.createElement('a');
+      link.download = `qrcode-${Date.now()}.png`;
+      link.href = canvas.toDataURL();
+      link.click();
+      
+      showNotification("QR Code downloaded!", "success");
+    }
+
+    async function saveQRCode() {
+      if (recordCount >= 999) {
+        showNotification("Maximum limit of 999 QR codes reached!", "error");
+        return;
+      }
+
+      const canvas = document.querySelector('#qr-display canvas');
+      if (!canvas) {
+        showNotification("Please generate a QR code first", "error");
+        return;
+      }
+
+      const saveBtn = document.getElementById('save-btn');
+      if (saveBtn) {
+        saveBtn.textContent = "Saving...";
+        saveBtn.disabled = true;
+      }
+
+      const qrData = {
+        qr_type: currentQR.type,
+        content: currentQR.content,
+        size: currentQR.size,
+        color: currentQR.color,
+        background: currentQR.background,
+        created_at: new Date().toISOString()
+      };
+
+      const result = await window.dataSdk.create(qrData);
+
+      if (result.isOk) {
+        showNotification("QR Code saved to library!", "success");
+      } else {
+        showNotification("Failed to save QR code", "error");
+        if (saveBtn) {
+          saveBtn.textContent = defaultConfig.save_button;
+          saveBtn.disabled = false;
+        }
+      }
+    }
+
+    async function deleteQRCode(qr) {
+      const result = await window.dataSdk.delete(qr);
+      if (result.isOk) {
+        showNotification("QR Code deleted!", "success");
+      } else {
+        showNotification("Failed to delete QR code", "error");
+      }
+    }
+
+    function loadQRCode(qr) {
+      currentQR = {
+        type: qr.qr_type,
+        content: qr.content,
+        size: qr.size,
+        color: qr.color,
+        background: qr.background
+      };
+      renderApp();
+      setTimeout(() => generateQRCode(), 100);
+    }
+
+    function showNotification(message, type) {
+      const notification = document.createElement('div');
+      notification.className = `fixed top-4 right-4 px-6 py-3 rounded-lg text-white shadow-lg z-50 ${type === 'success' ? 'bg-green-500' : 'bg-red-500'}`;
+      notification.textContent = message;
+      document.body.appendChild(notification);
+      setTimeout(() => notification.remove(), 3000);
+    }
+
+    function renderApp() {
+      const config = window.elementSdk?.config || defaultConfig;
+      const customFont = config.font_family || defaultConfig.font_family;
+      const baseSize = config.font_size || defaultConfig.font_size;
+      const baseFontStack = 'system-ui, -apple-system, sans-serif';
+
+      const app = document.getElementById('app');
+
+      app.innerHTML = `
+        <div class="w-full h-full overflow-auto" style="background-color: ${config.background_color}; padding: 2%;">
+          <div style="max-width: 1200px; margin: 0 auto;">
+            
+            <!-- Header -->
+            <header style="text-align: center; margin-bottom: ${baseSize * 2}px;">
+              <h1 style="font-size: ${baseSize * 2.5}px; font-weight: bold; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                ${config.app_title}
+              </h1>
+              <p style="font-size: ${baseSize * 1.125}px; color: ${config.text_color}; opacity: 0.7; font-family: ${customFont}, ${baseFontStack};">
+                ${config.app_subtitle}
+              </p>
+              
+              <!-- Tab Navigation -->
+              <div style="display: flex; justify-content: center; gap: ${baseSize}px; margin-top: ${baseSize * 1.5}px;">
+                <button onclick="activeTab = 'generate'; renderApp();"
+                  style="padding: ${baseSize * 0.75}px ${baseSize * 2}px; background: ${activeTab === 'generate' ? config.primary_button : config.card_color}; color: ${activeTab === 'generate' ? 'white' : config.text_color}; border: 2px solid ${config.primary_button}; border-radius: ${baseSize * 0.5}px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                  onmouseover="this.style.opacity='0.9'"
+                  onmouseout="this.style.opacity='1'">
+                  🎨 Generate QR Code
+                </button>
+                <button onclick="activeTab = 'wifi'; renderApp();"
+                  style="padding: ${baseSize * 0.75}px ${baseSize * 2}px; background: ${activeTab === 'wifi' ? config.primary_button : config.card_color}; color: ${activeTab === 'wifi' ? 'white' : config.text_color}; border: 2px solid ${config.primary_button}; border-radius: ${baseSize * 0.5}px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                  onmouseover="this.style.opacity='0.9'"
+                  onmouseout="this.style.opacity='1'">
+                  📶 WiFi QR Generator
+                </button>
+                <button onclick="activeTab = 'decode'; renderApp();"
+                  style="padding: ${baseSize * 0.75}px ${baseSize * 2}px; background: ${activeTab === 'decode' ? config.primary_button : config.card_color}; color: ${activeTab === 'decode' ? 'white' : config.text_color}; border: 2px solid ${config.primary_button}; border-radius: ${baseSize * 0.5}px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                  onmouseover="this.style.opacity='0.9'"
+                  onmouseout="this.style.opacity='1'">
+                  🔓 Decode WiFi QR
+                </button>
+              </div>
+            </header>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: ${baseSize * 1.5}px; margin-bottom: ${baseSize * 2}px;">
+              
+              ${activeTab === 'generate' ? `
+              <!-- Left: Configuration -->
+              <div style="background: ${config.card_color}; padding: ${baseSize * 1.5}px; border-radius: ${baseSize * 0.5}px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);">
+                <h2 style="font-size: ${baseSize * 1.5}px; font-weight: bold; color: ${config.text_color}; margin-bottom: ${baseSize * 1.5}px; font-family: ${customFont}, ${baseFontStack};">
+                  QR Code Settings
+                </h2>
+
+                <!-- Type Selection -->
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="qr-type" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    QR Code Type
+                  </label>
+                  <select id="qr-type" 
+                    onchange="currentQR.type = this.value; renderApp();"
+                    style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack}; background: white;">
+                    <option value="url" ${currentQR.type === 'url' ? 'selected' : ''}>🌐 Website URL</option>
+                    <option value="text" ${currentQR.type === 'text' ? 'selected' : ''}>📝 Plain Text</option>
+                    <option value="email" ${currentQR.type === 'email' ? 'selected' : ''}>📧 Email</option>
+                    <option value="phone" ${currentQR.type === 'phone' ? 'selected' : ''}>📞 Phone Number</option>
+                    <option value="sms" ${currentQR.type === 'sms' ? 'selected' : ''}>💬 SMS</option>
+                    <option value="wifi" ${currentQR.type === 'wifi' ? 'selected' : ''}>📶 WiFi</option>
+                  </select>
+                </div>
+
+                <!-- Content Input -->
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="qr-content" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    Content
+                  </label>
+                  ${currentQR.type === 'url' ? `
+                    <input id="qr-content" type="url" value="${currentQR.content}"
+                      oninput="currentQR.content = this.value;"
+                      placeholder="https://example.com"
+                      style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                  ` : currentQR.type === 'email' ? `
+                    <input id="qr-content" type="email" value="${currentQR.content}"
+                      oninput="currentQR.content = 'mailto:' + this.value;"
+                      placeholder="email@example.com"
+                      style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                  ` : currentQR.type === 'phone' ? `
+                    <input id="qr-content" type="tel" value="${currentQR.content}"
+                      oninput="currentQR.content = 'tel:' + this.value;"
+                      placeholder="+1234567890"
+                      style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                  ` : currentQR.type === 'sms' ? `
+                    <input id="qr-content" type="text" value="${currentQR.content}"
+                      oninput="currentQR.content = 'sms:' + this.value;"
+                      placeholder="+1234567890"
+                      style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                  ` : currentQR.type === 'wifi' ? `
+                    <input id="qr-content" type="text" value="${currentQR.content}"
+                      oninput="currentQR.content = this.value;"
+                      placeholder="WIFI:T:WPA;S:NetworkName;P:Password;;"
+                      style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                    <p style="font-size: ${baseSize * 0.75}px; color: ${config.text_color}; opacity: 0.6; margin-top: ${baseSize * 0.375}px; font-family: ${customFont}, ${baseFontStack};">
+                      Format: WIFI:T:WPA;S:YourNetwork;P:YourPassword;;
+                    </p>
+                  ` : `
+                    <textarea id="qr-content"
+                      oninput="currentQR.content = this.value;"
+                      placeholder="Enter your text here..."
+                      style="width: 100%; height: ${baseSize * 5}px; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; resize: vertical; font-family: ${customFont}, ${baseFontStack};">${currentQR.content}</textarea>
+                  `}
+                </div>
+
+                <!-- Size Control -->
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="qr-size" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    Size: ${currentQR.size}px
+                  </label>
+                  <input id="qr-size" type="range" min="128" max="512" step="32" value="${currentQR.size}"
+                    oninput="currentQR.size = parseInt(this.value); renderApp();"
+                    style="width: 100%; height: ${baseSize * 0.5}px; border-radius: ${baseSize * 0.25}px; background: ${config.background_color}; outline: none; cursor: pointer;">
+                </div>
+
+                <!-- Color Controls -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: ${baseSize}px; margin-bottom: ${baseSize * 1.5}px;">
+                  <div>
+                    <label for="qr-color" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                      QR Color
+                    </label>
+                    <input id="qr-color" type="color" value="${currentQR.color}"
+                      oninput="currentQR.color = this.value; renderApp();"
+                      style="width: 100%; height: ${baseSize * 2.5}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; cursor: pointer;">
+                  </div>
+                  <div>
+                    <label for="qr-bg" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                      Background
+                    </label>
+                    <input id="qr-bg" type="color" value="${currentQR.background}"
+                      oninput="currentQR.background = this.value; renderApp();"
+                      style="width: 100%; height: ${baseSize * 2.5}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; cursor: pointer;">
+                  </div>
+                </div>
+
+                <!-- Generate Button -->
+                <button onclick="generateQRCode()"
+                  style="width: 100%; padding: ${baseSize}px; background: ${config.primary_button}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer; margin-bottom: ${baseSize}px; font-family: ${customFont}, ${baseFontStack};"
+                  onmouseover="this.style.opacity='0.9'"
+                  onmouseout="this.style.opacity='1'">
+                  ${config.generate_button}
+                </button>
+
+                <!-- Action Buttons -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: ${baseSize}px;">
+                  <button onclick="downloadQRCode()"
+                    style="padding: ${baseSize * 0.875}px; background: ${config.accent_color}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize * 0.875}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                    onmouseover="this.style.opacity='0.9'"
+                    onmouseout="this.style.opacity='1'">
+                    ${config.download_button}
+                  </button>
+                  <button id="save-btn" onclick="saveQRCode()"
+                    style="padding: ${baseSize * 0.875}px; background: ${config.accent_color}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize * 0.875}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                    onmouseover="this.style.opacity='0.9'"
+                    onmouseout="this.style.opacity='1'">
+                    ${config.save_button}
+                  </button>
+                </div>
+              </div>
+
+              ` : activeTab === 'wifi' ? `
+              <!-- WiFi QR Generator -->
+              <div style="background: ${config.card_color}; padding: ${baseSize * 1.5}px; border-radius: ${baseSize * 0.5}px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);">
+                <h2 style="font-size: ${baseSize * 1.5}px; font-weight: bold; color: ${config.text_color}; margin-bottom: ${baseSize * 1.5}px; font-family: ${customFont}, ${baseFontStack};">
+                  WiFi Settings
+                </h2>
+
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="wifi-ssid" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    Network Name (SSID)
+                  </label>
+                  <input id="wifi-ssid" type="text" value="${wifiData.ssid}"
+                    oninput="wifiData.ssid = this.value;"
+                    placeholder="My WiFi Network"
+                    style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                </div>
+
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="wifi-password" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    Password
+                  </label>
+                  <input id="wifi-password" type="text" value="${wifiData.password}"
+                    oninput="wifiData.password = this.value;"
+                    placeholder="Your WiFi password"
+                    style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                </div>
+
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="wifi-security" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    Security Type
+                  </label>
+                  <select id="wifi-security"
+                    onchange="wifiData.security = this.value;"
+                    style="width: 100%; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack}; background: white;">
+                    <option value="WPA" ${wifiData.security === 'WPA' ? 'selected' : ''}>WPA/WPA2</option>
+                    <option value="WEP" ${wifiData.security === 'WEP' ? 'selected' : ''}>WEP</option>
+                    <option value="nopass" ${wifiData.security === 'nopass' ? 'selected' : ''}>No Password</option>
+                  </select>
+                </div>
+
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label style="display: flex; align-items: center; cursor: pointer; font-family: ${customFont}, ${baseFontStack};">
+                    <input type="checkbox" ${wifiData.hidden ? 'checked' : ''}
+                      onchange="wifiData.hidden = this.checked; renderApp();"
+                      style="width: ${baseSize * 1.25}px; height: ${baseSize * 1.25}px; margin-right: ${baseSize * 0.5}px; cursor: pointer;">
+                    <span style="font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color};">
+                      Hidden Network
+                    </span>
+                  </label>
+                </div>
+
+                <!-- Size Control -->
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="qr-size-wifi" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    QR Code Size: ${currentQR.size}px
+                  </label>
+                  <input id="qr-size-wifi" type="range" min="128" max="512" step="32" value="${currentQR.size}"
+                    oninput="currentQR.size = parseInt(this.value); renderApp();"
+                    style="width: 100%; height: ${baseSize * 0.5}px; border-radius: ${baseSize * 0.25}px; background: ${config.background_color}; outline: none; cursor: pointer;">
+                </div>
+
+                <!-- Color Controls -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: ${baseSize}px; margin-bottom: ${baseSize * 1.5}px;">
+                  <div>
+                    <label for="qr-color-wifi" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                      QR Color
+                    </label>
+                    <input id="qr-color-wifi" type="color" value="${currentQR.color}"
+                      oninput="currentQR.color = this.value; renderApp();"
+                      style="width: 100%; height: ${baseSize * 2.5}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; cursor: pointer;">
+                  </div>
+                  <div>
+                    <label for="qr-bg-wifi" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                      Background
+                    </label>
+                    <input id="qr-bg-wifi" type="color" value="${currentQR.background}"
+                      oninput="currentQR.background = this.value; renderApp();"
+                      style="width: 100%; height: ${baseSize * 2.5}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; cursor: pointer;">
+                  </div>
+                </div>
+
+                <!-- Generate WiFi QR Button -->
+                <button onclick="generateWifiQRCode()"
+                  style="width: 100%; padding: ${baseSize}px; background: ${config.primary_button}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer; margin-bottom: ${baseSize}px; font-family: ${customFont}, ${baseFontStack};"
+                  onmouseover="this.style.opacity='0.9'"
+                  onmouseout="this.style.opacity='1'">
+                  📶 Generate WiFi QR Code
+                </button>
+
+                <!-- Action Buttons -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: ${baseSize}px;">
+                  <button onclick="downloadQRCode()"
+                    style="padding: ${baseSize * 0.875}px; background: ${config.accent_color}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize * 0.875}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                    onmouseover="this.style.opacity='0.9'"
+                    onmouseout="this.style.opacity='1'">
+                    ${config.download_button}
+                  </button>
+                  <button id="save-btn" onclick="saveQRCode()"
+                    style="padding: ${baseSize * 0.875}px; background: ${config.accent_color}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize * 0.875}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                    onmouseover="this.style.opacity='0.9'"
+                    onmouseout="this.style.opacity='1'">
+                    ${config.save_button}
+                  </button>
+                </div>
+              </div>
+
+              ` : `
+              <!-- WiFi QR Decoder -->
+              <div style="background: ${config.card_color}; padding: ${baseSize * 1.5}px; border-radius: ${baseSize * 0.5}px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);">
+                <h2 style="font-size: ${baseSize * 1.5}px; font-weight: bold; color: ${config.text_color}; margin-bottom: ${baseSize * 1.5}px; font-family: ${customFont}, ${baseFontStack};">
+                  Decode WiFi QR Code
+                </h2>
+
+                <div style="margin-bottom: ${baseSize * 1.5}px;">
+                  <label for="wifi-decode-input" style="display: block; font-size: ${baseSize * 0.875}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    WiFi QR Code String
+                  </label>
+                  <textarea id="wifi-decode-input"
+                    placeholder="Paste WiFi QR code string here (e.g., WIFI:T:WPA;S:NetworkName;P:Password;;)"
+                    style="width: 100%; height: ${baseSize * 6}px; padding: ${baseSize * 0.75}px; border: 2px solid ${config.background_color}; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; color: ${config.text_color}; resize: vertical; font-family: monospace;"></textarea>
+                  <p style="font-size: ${baseSize * 0.75}px; color: ${config.text_color}; opacity: 0.6; margin-top: ${baseSize * 0.5}px; font-family: ${customFont}, ${baseFontStack};">
+                    Expected format: WIFI:T:WPA;S:YourNetwork;P:YourPassword;H:false;
+                  </p>
+                </div>
+
+                <button onclick="decodeWifiQR()"
+                  style="width: 100%; padding: ${baseSize}px; background: ${config.primary_button}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize}px; font-weight: 600; cursor: pointer; margin-bottom: ${baseSize * 2}px; font-family: ${customFont}, ${baseFontStack};"
+                  onmouseover="this.style.opacity='0.9'"
+                  onmouseout="this.style.opacity='1'">
+                  🔓 Decode WiFi Credentials
+                </button>
+
+                ${decodedWifi ? `
+                  <div style="background: ${config.background_color}; padding: ${baseSize * 1.5}px; border-radius: ${baseSize * 0.5}px; border-left: 4px solid ${config.accent_color};">
+                    <h3 style="font-size: ${baseSize * 1.25}px; font-weight: bold; color: ${config.text_color}; margin-bottom: ${baseSize}px; font-family: ${customFont}, ${baseFontStack};">
+                      ✅ Decoded WiFi Credentials
+                    </h3>
+                    
+                    <div style="margin-bottom: ${baseSize}px;">
+                      <label style="display: block; font-size: ${baseSize * 0.75}px; font-weight: 600; color: ${config.text_color}; opacity: 0.7; margin-bottom: ${baseSize * 0.25}px; font-family: ${customFont}, ${baseFontStack};">
+                        Network Name (SSID)
+                      </label>
+                      <p style="font-size: ${baseSize}px; font-weight: 600; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                        ${decodedWifi.ssid}
+                      </p>
+                    </div>
+
+                    <div style="margin-bottom: ${baseSize}px;">
+                      <label style="display: block; font-size: ${baseSize * 0.75}px; font-weight: 600; color: ${config.text_color}; opacity: 0.7; margin-bottom: ${baseSize * 0.25}px; font-family: ${customFont}, ${baseFontStack};">
+                        Password
+                      </label>
+                      <p style="font-size: ${baseSize}px; font-weight: 600; color: ${config.text_color}; word-break: break-all; font-family: ${customFont}, ${baseFontStack};">
+                        ${decodedWifi.password}
+                      </p>
+                    </div>
+
+                    <div style="margin-bottom: ${baseSize}px;">
+                      <label style="display: block; font-size: ${baseSize * 0.75}px; font-weight: 600; color: ${config.text_color}; opacity: 0.7; margin-bottom: ${baseSize * 0.25}px; font-family: ${customFont}, ${baseFontStack};">
+                        Security Type
+                      </label>
+                      <p style="font-size: ${baseSize}px; font-weight: 600; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                        ${decodedWifi.security}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label style="display: block; font-size: ${baseSize * 0.75}px; font-weight: 600; color: ${config.text_color}; opacity: 0.7; margin-bottom: ${baseSize * 0.25}px; font-family: ${customFont}, ${baseFontStack};">
+                        Hidden Network
+                      </label>
+                      <p style="font-size: ${baseSize}px; font-weight: 600; color: ${config.text_color}; font-family: ${customFont}, ${baseFontStack};">
+                        ${decodedWifi.hidden ? 'Yes' : 'No'}
+                      </p>
+                    </div>
+
+                    <button onclick="navigator.clipboard.writeText('${decodedWifi.password}'); showNotification('Password copied to clipboard!', 'success');"
+                      style="width: 100%; margin-top: ${baseSize * 1.5}px; padding: ${baseSize * 0.75}px; background: ${config.accent_color}; color: white; border: none; border-radius: ${baseSize * 0.375}px; font-size: ${baseSize * 0.875}px; font-weight: 600; cursor: pointer; font-family: ${customFont}, ${baseFontStack};"
+                      onmouseover="this.style.opacity='0.9'"
+                      onmouseout="this.style.opacity='1'">
+                      📋 Copy Password
+                    </button>
+                  </div>
+                ` : `
+                  <div style="background: ${config.background_color}; padding: ${baseSize * 3}px; border-radius: ${baseSize * 0.5}px; text-align: center;">
+                    <p style="font-size: ${baseSize}px; color: ${config.text_color}; opacity: 0.5; font-family: ${customFont}, ${baseFontStack};">
+                      Paste a WiFi QR code string above and click decode
+                    </p>
+                  </div>
+                `}
+              </div>
+              `}
+
+              <!-- Right: QR Display -->
+              <div style="background: ${config.card_color}; padding: ${baseSize * 1.5}px; border-radius: ${baseSize * 0.5}px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                <h2 style="font-size: ${baseSize * 1.5}px; font-weight: bold; color: ${config.text_color}; margin-bottom: ${baseSize * 1.5}px; font-family: ${customFont}, ${baseFontStack};">
+                  Preview
+                </h2>
+                <div id="qr-display" style="min-height: ${currentQR.size}px; min-width: ${currentQR.size}px; display: flex; align-items: center; justify-content: center; background: ${config.background_color}; padding: ${baseSize * 1.5}px; border-radius: ${baseSize * 0.5}px;">
+                  <p style="color: ${config.text_color}; opacity: 0.5; text-align: center; font-family: ${customFont}, ${baseFontStack};">
+                    Your QR code will appear here
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Saved QR Codes -->
+            ${savedQRCodes.length > 0 ? `
+              <div style="background: ${config.card_color}; padding: ${baseSize * 1.5}px; border-radius: ${baseSize * 0.5}px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);">
+                <h2 style="font-size: ${baseSize * 1.5}px; font-weight: bold; color: ${config.text_color}; margin-bottom: ${baseSize * 1.5}px; font-family: ${customFont}, ${baseFontStack};">
+                  Saved QR Codes (${savedQRCodes.length})
+                </h2>
+                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: ${baseSize}px;">
+                  ${savedQRCodes.map(qr => `
+                    <div style="background: ${config.background_color}; padding: ${baseSize * 1.25}px; border-radius: ${baseSize * 0.375}px; border-left: 4px solid ${config.primary_button};">
+                      <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: ${baseSize * 0.75}px;">
+                        <div style="flex: 1;">
+                          <h3 style="font-size: ${baseSize}px; font-weight: 600; color: ${config.text_color}; margin-bottom: ${baseSize * 0.25}px; font-family: ${customFont}, ${baseFontStack};">
+                            ${qr.qr_type === 'url' ? '🌐' : qr.qr_type === 'email' ? '📧' : qr.qr_type === 'phone' ? '📞' : qr.qr_type === 'sms' ? '💬' : qr.qr_type === 'wifi' ? '📶' : '📝'} ${qr.qr_type.toUpperCase()}
+                          </h3>
+                          <p style="font-size: ${baseSize * 0.75}px; color: ${config.text_color}; opacity: 0.7; word-break: break-all; font-family: ${customFont}, ${baseFontStack};">
+                            ${qr.content.substring(0, 40)}${qr.content.length > 40 ? '...' : ''}
+                          </p>
+                        </div>
+                        <div style="display: flex; gap: ${baseSize * 0.5}px;">
+                          <button onclick='loadQRCode(${JSON.stringify(qr).replace(/'/g, "&apos;")})'
+                            style="padding: ${baseSize * 0.375}px ${baseSize * 0.625}px; background: ${config.primary_button}; color: white; border: none; border-radius: ${baseSize * 0.25}px; font-size: ${baseSize * 0.75}px; cursor: pointer;"
+                            onmouseover="this.style.opacity='0.9'"
+                            onmouseout="this.style.opacity='1'">
+                            Load
+                          </button>
+                          <button onclick="deleteQRCode(savedQRCodes.find(q => q.__backendId === '${qr.__backendId}'))"
+                            style="padding: ${baseSize * 0.375}px ${baseSize * 0.625}px; background: #ef4444; color: white; border: none; border-radius: ${baseSize * 0.25}px; font-size: ${baseSize * 0.75}px; cursor: pointer;"
+                            onmouseover="this.style.opacity='0.9'"
+                            onmouseout="this.style.opacity='1'">
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                      <div style="font-size: ${baseSize * 0.75}px; color: ${config.text_color}; opacity: 0.6; font-family: ${customFont}, ${baseFontStack};">
+                        ${new Date(qr.created_at).toLocaleDateString()}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+          </div>
+        </div>
+      `;
+    }
+
+    async function onConfigChange(config) {
+      renderApp();
+    }
+
+    window.elementSdk.init({
+      defaultConfig,
+      onConfigChange,
+      mapToCapabilities: (config) => ({
+        recolorables: [
+          {
+            get: () => config.background_color || defaultConfig.background_color,
+            set: (value) => {
+              config.background_color = value;
+              window.elementSdk.setConfig({ background_color: value });
+            }
+          },
+          {
+            get: () => config.card_color || defaultConfig.card_color,
+            set: (value) => {
+              config.card_color = value;
+              window.elementSdk.setConfig({ card_color: value });
+            }
+          },
+          {
+            get: () => config.text_color || defaultConfig.text_color,
+            set: (value) => {
+              config.text_color = value;
+              window.elementSdk.setConfig({ text_color: value });
+            }
+          },
+          {
+            get: () => config.primary_button || defaultConfig.primary_button,
+            set: (value) => {
+              config.primary_button = value;
+              window.elementSdk.setConfig({ primary_button: value });
+            }
+          },
+          {
+            get: () => config.accent_color || defaultConfig.accent_color,
+            set: (value) => {
+              config.accent_color = value;
+              window.elementSdk.setConfig({ accent_color: value });
+            }
+          }
+        ],
+        borderables: [],
+        fontEditable: {
+          get: () => config.font_family || defaultConfig.font_family,
+          set: (value) => {
+            config.font_family = value;
+            window.elementSdk.setConfig({ font_family: value });
+          }
+        },
+        fontSizeable: {
+          get: () => config.font_size || defaultConfig.font_size,
+          set: (value) => {
+            config.font_size = value;
+            window.elementSdk.setConfig({ font_size: value });
+          }
+        }
+      }),
+      mapToEditPanelValues: (config) => new Map([
+        ["app_title", config.app_title || defaultConfig.app_title],
+        ["app_subtitle", config.app_subtitle || defaultConfig.app_subtitle],
+        ["generate_button", config.generate_button || defaultConfig.generate_button],
+        ["download_button", config.download_button || defaultConfig.download_button],
+        ["save_button", config.save_button || defaultConfig.save_button]
+      ])
+    });
+
+    initializeApp();
+    renderApp();
+  </script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9b28a451a6ae34e9',t:'MTc2NjUwMTExOC4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
